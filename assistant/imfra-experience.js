@@ -9,6 +9,7 @@
   const cookieKey = 'imfra-cookie-notice-v1';
   const positionKey = 'imfra-guide-position-v1';
   const sessionKey = 'imfra-guide-session-v1';
+  const apiBase = 'https://imfra-backend-production.up.railway.app';
   const asset = 'assistant/assets/imfra-guide.png';
   const blinkAsset = 'assistant/assets/imfra-guide-blink.png';
   const answers = {};
@@ -18,6 +19,7 @@
   let motionPaused = reducedMotion.matches;
   let blinkTimer = 0;
   let typingTimer = 0;
+  let aiRequest = null;
 
   const root = document.createElement('div');
   root.className = 'imx-experience';
@@ -49,12 +51,12 @@
           <button class="imx-icon-button" type="button" data-imx-close aria-label="Cerrar asistente">−</button>
         </div>
       </header>
-      <div class="imx-chat__disclosure">Guía digital con información de IMFRA. No sustituye cálculo, dictamen, supervisión responsable ni asesoría legal para una obra específica.</div>
+      <div class="imx-chat__disclosure">Orientación educativa sobre ingeniería y construcción. Claude puede procesar tu pregunta. Evita incluir datos personales o planos privados. Las decisiones de obra requieren revisión profesional. <a href="${data.brand.privacyUrl}">Privacidad</a>.</div>
       <div class="imx-chat__messages" role="log" aria-live="polite" data-imx-messages></div>
       <div class="imx-typing" data-imx-typing hidden aria-label="Preparando respuesta"><i></i><i></i><i></i></div>
       <div class="imx-chat__quick" data-imx-quick></div>
       <form class="imx-chat__form" data-imx-form>
-        <input type="text" autocomplete="off" maxlength="320" placeholder="Pregunta sobre obra o cursos…" aria-label="Escribe tu pregunta" data-imx-input>
+        <input type="text" autocomplete="off" maxlength="240" placeholder="Pregunta sobre obra o cursos…" aria-label="Escribe tu pregunta" data-imx-input>
         <button class="imx-chat__send" type="submit" aria-label="Enviar pregunta">↑</button>
       </form>
     </section>
@@ -204,12 +206,12 @@
     if (active) messages.scrollTop = messages.scrollHeight;
   }
 
-  function appendMessage(role, text, courseItems = []) {
+  function appendMessage(role, text, courseItems = [], ai = false) {
     const wrapper = document.createElement('article');
     wrapper.className = `imx-message${role === 'user' ? ' imx-message--user' : ''}`;
     const who = document.createElement('div');
     who.className = 'imx-message__who';
-    who.textContent = role === 'user' ? 'Tú' : 'IMFRA · GUÍA VIRTUAL';
+    who.textContent = role === 'user' ? 'Tú' : ai ? 'IMFRA · RESPUESTA CON IA' : 'IMFRA · GUÍA VIRTUAL';
     const bubble = document.createElement('div');
     bubble.className = 'imx-message__bubble';
     bubble.textContent = text;
@@ -249,11 +251,11 @@
     });
   }
 
-  function respond(text, courses = [], next = []) {
+  function respond(text, courses = [], next = [], ai = false) {
     setTyping(true);
     typingTimer = window.setTimeout(() => {
       setTyping(false);
-      appendMessage('assistant', text, courses);
+      appendMessage('assistant', text, courses, ai);
       mascotState('speaking', !motionPaused);
       window.setTimeout(() => mascotState('speaking', false), 1700);
       setQuick(next.length ? next : homeActions());
@@ -265,6 +267,7 @@
     { label: 'Explorar conceptos', value: 'concepts' },
     { label: 'Ver cursos', value: 'courses' },
     { label: 'Servicios IMFRA', value: 'services' },
+    { label: 'Conocer el Club VIP', value: 'membership' },
     { label: 'Certificados', value: 'certificates' },
     { label: 'Hablar con un asesor', value: 'human' }
   ];
@@ -317,6 +320,64 @@
       { label: 'Encontrar mi curso', value: 'survey' },
       { label: 'Ver todos los cursos', value: 'all-courses' }
     ]);
+  }
+
+  function showMembership(text) {
+    respond(text || 'El Club VIP reúne cursos de ingeniería civil y construcción, clases en vivo, herramientas, materiales, retos y créditos. Los cursos con certificado cuentan con folio verificable. Regístrate gratis para probar hasta cuatro clases de un curso. Las cuentas elegibles pueden activar una prueba VIP de tres días sin tarjeta ni cobro automático. Consulta los precios mensual y anual en el Club VIP.', [], [
+      { label: 'Entrar al Club VIP', value: 'club' }, { label: 'Encontrar mi curso', value: 'survey' }
+    ]);
+  }
+
+  async function askGuide(value) {
+    const query = normalize(value);
+    if (/^(hola|buenos dias|buenas tardes|buenas noches|que tal)$/.test(query)) { handleQuestion(value); return; }
+    if (/^(mi ruta|curso ideal|cuestionario|encontrar mi curso)$/.test(query)) { openSurvey(); return; }
+    if (/^(asesor|whatsapp|contacto|hablar con (un )?asesor)$/.test(query)) { handleQuestion('hablar con un asesor'); return; }
+    if (/\b(riesgo inminente|se esta (derrumbando|colapsando)|hay (heridos|una fuga de gas|un incendio)|derrumbe en mi obra)\b/.test(query)) {
+      appendMessage('assistant', 'Si hay riesgo inmediato en la obra, aléjate de la zona y avisa al responsable de seguridad. Si hay personas en peligro, llama al 911 en México o al número local de emergencias.');
+      setQuick([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    aiRequest = controller;
+    form.querySelector('button').disabled = true;
+    setQuick([]);
+    setTyping(true);
+    const timer = window.setTimeout(() => controller.abort(), 14000);
+    let body;
+    try {
+      const response = await fetch(`${apiBase}/api/assistant/chat`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: value }), signal: controller.signal
+      });
+      body = await response.json();
+    } catch (_) { body = null; }
+    finally { window.clearTimeout(timer); }
+
+    if (aiRequest !== controller) return;
+    aiRequest = null;
+    form.querySelector('button').disabled = false;
+    setTyping(false);
+
+    if (typeof body?.answer === 'string' && body.answer.trim()) {
+      if (body.category === 'membership') { showMembership(body.answer); return; }
+      if (body.category === 'urgent') { appendMessage('assistant', body.answer); return; }
+      const related = body.category === 'education' || (body.category === 'institutional' && /\b(curso[s]?|capacitacion)\b/.test(query)) ? findCourses(value, 2) : [];
+      const actions = body.category === 'project_review'
+        ? [{ label: 'Solicitar consultoría', value: 'consulting' }, { label: 'Explorar conceptos', value: 'concepts' }]
+        : homeActions();
+      respond(body.answer, related, actions, body.ai === true);
+      return;
+    }
+
+    const limited = body?.code === 'daily_limit' || body?.code === 'connection_limit';
+    appendMessage('assistant', limited ? 'El cupo de IA se renueva a medianoche, hora de Ciudad de México.' : 'La guía con IA no está disponible en este momento.');
+    if (/\b(membresia|club vip)\b/.test(query)) { showMembership(); return; }
+    const topic = query.replace(/^(que (es|son|significa)|explicame|definicion de)\s+/, '').replace(/^(el|la|los|las|un|una)\s+/, '');
+    const concept = Object.values(data.concepts).find(item => [item.label, ...(item.aliases || [])].some(alias => normalize(alias) === topic));
+    if (concept) { conceptReply({ concept }); return; }
+    setQuick(homeActions());
   }
 
   function handleQuestion(raw) {
@@ -405,6 +466,12 @@
   }
 
   function closeChat() {
+    if (aiRequest) {
+      aiRequest.abort();
+      aiRequest = null;
+      form.querySelector('button').disabled = false;
+      setQuick(homeActions());
+    }
     setTyping(false);
     chat.classList.remove('is-open');
     chat.setAttribute('aria-hidden', 'true');
@@ -492,7 +559,7 @@
 
   // ── Guardado de la ruta (aparece en el admin: Marketing → Encuestas → Ruta de la guía) ──
   // Un registro por intento, sin nombre ni teléfono: descartada, parcial o completada.
-  const RUTA_API = 'https://imfra-backend-production.up.railway.app/api/encuesta/ruta';
+  const RUTA_API = `${apiBase}/api/encuesta/ruta`;
   const RUTA_SID_KEY = 'imfra:guide:sid';
   const RUTA_PEND_KEY = 'imfra:guide:ruta-pend';
   const nuevoId = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : 'r-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10));
@@ -606,6 +673,7 @@
     if (action === 'all-courses') { closeChat(); document.getElementById('cursos')?.scrollIntoView({ behavior: reducedMotion.matches ? 'auto' : 'smooth' }); return; }
     if (action === 'ask' || action === 'ask-course') { respond(action === 'ask-course' ? 'Escribe el tema que quieres aprender y buscaré coincidencias en el catálogo de IMFRA.' : 'Escribe tu pregunta. Si puedes, incluye el tipo de proyecto, la etapa y lo que quieres lograr.'); input.focus(); return; }
     if (action === 'services') { handleQuestion('servicios de consultoría'); return; }
+    if (action === 'membership') { showMembership(); return; }
     if (action === 'certificates') { handleQuestion('certificados'); return; }
     if (action === 'human') { handleQuestion('hablar con un asesor'); return; }
     if (action === 'info-calculo') { respond('Para revisar un cálculo o intervención suelen requerirse: ubicación y uso, planos y levantamiento, geometría, materiales y resistencias, cargas, estudio de suelo cuando aplique, condición existente, normativa, fotografías y objetivo de la modificación. El especialista responsable definirá qué información adicional necesita.', findCourses(['supervision','estructuras'],2)); return; }
@@ -616,11 +684,11 @@
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const value = input.value.trim();
-    if (!value) return;
+    const value = input.value.trim().slice(0, 240);
+    if (!value || aiRequest) return;
     appendMessage('user', value);
     input.value = '';
-    handleQuestion(value);
+    void askGuide(value);
   });
 
   messages.addEventListener('click', (event) => {
